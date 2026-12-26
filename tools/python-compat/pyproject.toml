@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyrattle"
+version = "0.1.0"
+description = "Convert Python packages to Rattle and bridge calls to CPython packages"
+requires-python = ">=3.10"
+
+[project.scripts]
+pyrattle = "pyrattle.cli:main"
+
+[tool.setuptools]
+packages = ["pyrattle"]
+
+[tool.setuptools.package-data]
+pyrattle = ["runtime.rs.in"]

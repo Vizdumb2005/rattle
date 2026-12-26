@@ -492,3 +492,201 @@ Recommended next checks on a machine with enough memory and the pinned toolchain
 - Security pull request #1540: https://github.com/anthropics/rattle/pull/1540
 - Security issue #1517: https://github.com/anthropics/rattle/issues/1517
 - Speed pull request #249: https://github.com/anthropics/rattle/pull/249
+
+## 15. Next review round: AI-first development, speed, and security
+
+I searched upstream pull requests again with focus on AI-first development,
+speed, and security. I fetched 20 candidate heads into
+`refs/remotes/upstream-pr/<number>` and merged each one into the trial branch
+`trial-next-round` from fork `main` at
+`92d14c42a24d41016b7821e61b6a26884e2f25a8`. All 20 merges completed without
+conflicts. The trial merge head is `4d64a817a`. I then fast-forwarded fork
+`main` to that merge head before adding the Python compatibility files and this
+report section.
+
+### Picks merged
+
+| PR | Focus | Change | Upstream head | Merge result |
+|---|---|---|---|---|
+| #341 | AI/dev | Container quickstart links a prebuilt alternative | `3c3906d7ed11` | Clean merge |
+| #104 | AI/dev, security | LSP bounds header lines and rejects duplicate `Content-Length` | `f17766d64787` | Clean merge |
+| #331 | AI/dev | Parser edge-case fixes and non-ASCII identifier diagnostics | `66d44066f787` | Clean merge |
+| #242 | AI/dev, speed | LSP caches `LineStarts` on `Document` and adds UTF-16 checkpoints | `3712aa116a8b` | Clean merge |
+| #111 | AI/dev | LSP removes dot segments from definition URIs | `1e32f1e146f7` | Clean merge |
+| #105 | Speed | Exact cofibration leaf-set checks are faster | `af9d5683c914` | Clean merge |
+| #382 | Speed | Bootstrap speeds up O3 job planning | `716ae8c8874e` | Clean merge |
+| #226 | Speed | Prover finds authored markers by literal suffix | `ce50877dc258` | Clean merge |
+| #1165 | Speed | CLI plans crates through resolved dependency positions | `1505ae4e6646` | Clean merge |
+| #259 | Speed | Driver avoids rescanning module certainty during `Session::load` | `9f3856e8c07a` | Clean merge |
+| #1547 | Speed | Simplify reuses bounded adjacent-word counts | `0e2d9cd2078d` | Clean merge |
+| #1629 | Speed | Lower Splicer avoids repeat-history allocation for plain interface writes | `fe75a8523fca` | Clean merge |
+| #1611 | Security | DNS rejects aliases with trailing RDATA | `1995e8fc0621` | Clean merge |
+| #1460 | Security | `antt-text` keeps shared wire values alive while writing | `b2a077fbd545` | Clean merge |
+| #364 | Security | x86-run validates `cmsghdr` bounds directly in `confine.c` | `1af26adf05eb` | Clean merge |
+| #153 | Security | Updates `serde_json` to 1.0.157 for RUSTSEC-2026-0649, -0650, -0659 | `6766651c31f6` | Clean merge |
+| #1462 | Security | AnTT refuses numbers past `u128::MAX` in two readers | `de207765c0d2` | Clean merge |
+| #1467 | Security | `antt-text` refuses numbers past `u64::MAX` in the wire reader | `3ad429c215cb` | Clean merge |
+| #211 | Security | x86-model keeps guest writes out of host commands | `6b25a9507db6` | Clean merge |
+| #274 | Security | x86-run blocks `TIOCSTI` on a terminal | `acfe871405f4` | Clean merge |
+
+These 20 merges changed 69 files with +1,615 / -139 lines from the previous
+fork head. `git diff --check main..trial-next-round` passed. A marker scan found
+no `<<<<<<<` or `>>>>>>>` markers in source files; the only `=======` lines
+were existing tree-sitter corpus separators.
+
+### Skipped candidates
+
+- **#109 (LSP position clamp):** skipped. It conflicts with #242 in
+  `antt/crates/antt-lsp/src/server.rs` after #242 is merged. It needs a manual
+  rebase if wanted later.
+- **#392 (interpreter eager byte-static speedup):** not fetched or merged in
+  this round. It is a candidate for a later round.
+
+### Checks not run for the merge set
+
+I did not run a full Rattle bootstrap, Nix build, or the complete Cargo/Bazel
+suites for every merged PR in this round. The WSL environment has about 7.6 GB
+RAM, and the project bootstrap needs much more memory and time. I only checked
+that the 20 merges are clean, the combined diff has no whitespace errors, and
+no conflict markers were introduced. Run the project CI and the targeted tests
+for the changed crates on a full build machine before release.
+
+## 16. Python package compatibility layer
+
+I added `tools/python-compat/` with two cooperating parts.
+
+### Converter
+
+`python3 -m pyrattle convert SOURCE` reads a Python file, package directory, or
+importable module and writes a Rattle Rust-dialect crate. Local Python modules
+become Rattle modules with a dynamic `Value` runtime in `src/pyrt.rs`. The
+runtime preserves Python-like values: numbers, strings, bytes, lists, tuples,
+dicts, sets, objects, and shared mutable containers through `Rc<RefCell<...>>`.
+Generated class methods go through `src/dispatch.rs`, and top-level Python
+globals become lazy getter functions. Local imports become direct Rattle module
+calls. The generated crate includes `BUILD.bazel` and a machine-readable
+`compat_report.json` that lists every module, status, and issue with line and
+column.
+
+`python3 -m pyrattle bridge` runs a localhost TCP JSON-lines server written in
+CPython. Calls into installed Python packages, including packages with C
+extensions, go through `pyrt::rpc_call`, `pyrt::rpc_attr`, and handle methods.
+JSON values use tags for tuples, sets, non-string-key dicts, bytes, and types.
+Python objects that cannot cross JSON become handles; later method calls run
+on the same object in the bridge process. The bridge binds only to loopback
+and has an optional `--allow-prefix` module allow-list. It has no
+authentication, so it must not be exposed to a network.
+
+The converter reports unsupported constructs instead of hiding them. Examples:
+`try`/`except`, `lambda`, `yield`, `match`, `with` enter/exit calls, ignored
+decorators, properties, `classmethod`, mutable default arguments, and very
+large integers. Modules with any issue get status `partial` in the report.
+
+Example commands:
+
+```bash
+python3 -m pyrattle convert examples/pycalc -o /tmp/pycalc_rattle --bin --crate-name pycalc
+python3 -m pyrattle bridge --port 7878 --allow-prefix math --allow-prefix collections
+```
+
+See `tools/python-compat/README.md` for the full command reference, output
+layout, supported features, limits, bridge protocol, and security notes.
+
+### Checks run
+
+- Python unit tests: `python3 -m unittest discover -s tests -v` in WSL with
+  Python 3.13.12. All 6 tests passed: bridge ping/call/method/allow-list,
+  package conversion, script conversion, report generation, missing source,
+  and partial-conversion issues.
+- Converted `tools/python-compat/examples/pycalc` to a binary crate and compiled
+  it with the prebuilt unofficial Rattle compiler
+  (`oh-meh/rattle-unofficial-build` release `3237c14-1`, binary at
+  `/home/viren/tools/rattle/bin/rattle`) on x86-64 Linux with
+  `--unproved --library-crates core,os,access,heap,global,alloc,std`. The
+  build succeeded. With the bridge running on port 17878, the program printed:
+
+  ```text
+  add 5
+  mul 20
+  fact 120
+  norm 5
+  describe 5
+  distance 5
+  ```
+
+- Converted `tools/python-compat/examples/features.py` and ran it after the
+  same `--unproved` compile. It uses a dataclass, class inheritance, default
+  and keyword arguments, `*args`/`**kwargs`, lists, dicts, slices, string
+  methods, comprehensions, builtins, and an f-string. Observed output:
+
+  ```text
+  dataclass 25 5 3 2
+  inherit Rex speaks Rex barks Mia speaks
+  total 6 12
+  greet hello Ada! hello Ada?
+  list [1, 2, 3, 4] 4 1 4 [2, 3] [4, 3, 2, 1]
+  dict {'a': 1, 'b': 2, 'c': 3} 1 9 ['a', 'b', 'c']
+  str HELLO hexxo b bcd
+  comp [1, 9, 25] {0: 0, 1: 1, 2: 4}
+  builtins 6 1 3 [1, 2, 3]
+  fstring 3+4=25
+  bool True False True True
+  ```
+
+- Converted and ran `tools/python-compat/examples/bridge_demo.py` with the
+  bridge on port 17880. It called `collections.Counter`, kept the returned
+  object as a handle, called `most_common`, and read `math.sqrt` and `math.pi`:
+
+  ```text
+  top [('a', 2)]
+  sqrt 5
+  pi 3.141592653589793
+  ```
+
+- `git diff --check` passed for the merged upstream set. The converter tests
+  also passed after the final README and source cleanup edits.
+
+### Checks not run for Python compatibility
+
+- I did not run a full Rattle bootstrap or proof build. All generated crates
+  were compiled with `--unproved` and the prebuilt x86-64 Linux compiler, so no
+  proof theorem covers them.
+- I did not run the Nix build, the full Cargo/Bazel test suites for the 20
+  merged PRs, or Windows bridge tests.
+- I did not batch-convert real PyPI packages. The examples cover the main
+  converter paths and bridge handle path, not every package pattern.
+- Partial features such as `try`/`except` handlers, properties, and `lambda`
+  are documented as limits; they were not tested as working semantics.
+
+## 17. Current state
+
+The 20 upstream picks are merged on fork `main` at merge head `4d64a817a`.
+The Python compatibility tool, examples, tests, README, and this report update
+are in the next commit on fork `main`. The full bootstrap and proof checks still
+need a machine with enough memory and time.
+
+## Sources added in this round
+
+- Pull request #341: https://github.com/anthropics/rattle/pull/341
+- Pull request #104: https://github.com/anthropics/rattle/pull/104
+- Pull request #331: https://github.com/anthropics/rattle/pull/331
+- Pull request #242: https://github.com/anthropics/rattle/pull/242
+- Pull request #111: https://github.com/anthropics/rattle/pull/111
+- Pull request #105: https://github.com/anthropics/rattle/pull/105
+- Pull request #382: https://github.com/anthropics/rattle/pull/382
+- Pull request #226: https://github.com/anthropics/rattle/pull/226
+- Pull request #1165: https://github.com/anthropics/rattle/pull/1165
+- Pull request #259: https://github.com/anthropics/rattle/pull/259
+- Pull request #1547: https://github.com/anthropics/rattle/pull/1547
+- Pull request #1629: https://github.com/anthropics/rattle/pull/1629
+- Pull request #1611: https://github.com/anthropics/rattle/pull/1611
+- Pull request #1460: https://github.com/anthropics/rattle/pull/1460
+- Pull request #364: https://github.com/anthropics/rattle/pull/364
+- Pull request #153: https://github.com/anthropics/rattle/pull/153
+- Pull request #1462: https://github.com/anthropics/rattle/pull/1462
+- Pull request #1467: https://github.com/anthropics/rattle/pull/1467
+- Pull request #211: https://github.com/anthropics/rattle/pull/211
+- Pull request #274: https://github.com/anthropics/rattle/pull/274
+- Skipped pull request #109: https://github.com/anthropics/rattle/pull/109
+- Not fetched pull request #392: https://github.com/anthropics/rattle/pull/392
+- Prebuilt compiler used for local checks: https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1
