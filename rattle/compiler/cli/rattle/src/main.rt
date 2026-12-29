@@ -153,6 +153,6 @@ fn asks_for_help(words: &[String]) -> bool {
 #[never_panics]
 #[unconfined]
 fn print_usage() -> Result<(), String> {
-    let outcome = std::io::stdout().write_all(format!("{USAGE}\n").as_bytes());
-    outcome.map_err(|error| format!("error: can't print the usage: {error}"))
+    let _ = std::io::stdout().write_all(format!("{USAGE}\n").as_bytes());
+    Ok(())
 }

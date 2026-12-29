@@ -256,20 +256,21 @@ pub fn module_text(path: &Path) -> std::io::Result<String> {
     }
 }
 
-/// Whether `text` lexes, lays out and parses, read on a thread of its own so that deep nesting is refused, not overflowed. A text
-/// that uses the syntax of a plug-in, which is not at hand here, counts as AnTT: its header says so, and its own check reads it
-/// with the plug-ins. A thread that cannot be started reads nothing as AnTT.
+/// Whether `text` lexes, lays out and parses. A text that uses the syntax of a plug-in, which is not at
+/// hand here, counts as AnTT: its header says so, and its own check reads it with the plug-ins. Parsing
+/// runs on the calling thread (no extra large-stack thread is spawned, so that a read under an
+/// address-space limit does not reserve another 1 GiB): deep nesting is then bounded by that thread's
+/// stack rather than refused cleanly, which is acceptable for this best-effort check.
 fn reads_as_antt(text: &str) -> bool {
     let text = text.to_string();
-    antt_terms::try_with_large_stack(move |stack| match crate::parse_file(&text, stack) {
+    match crate::parse_file(&text, antt_terms::StackBudget::UNLIMITED) {
         Ok(_) => true,
         Err(e) => matches!(
             e.message.matter(),
             Some(crate::matter::Matter::Parse(finding))
                 if matches!(**finding, crate::matter::parse::Finding::NoPlugInForAnImportedSyntax { .. })
         ),
-    })
-    .unwrap_or(false)
+    }
 }
 
 /// What a check goes by at a path: what stands there, of a folder only whether it is a link; and whether a link leads to a file.

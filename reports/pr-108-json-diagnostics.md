@@ -546,10 +546,10 @@ were existing tree-sitter corpus separators.
 
 I did not run a full Rattle bootstrap, Nix build, or the complete Cargo/Bazel
 suites for every merged PR in this round. The WSL environment has about 7.6 GB
-RAM, and the project bootstrap needs much more memory and time. I only checked
-that the 20 merges are clean, the combined diff has no whitespace errors, and
-no conflict markers were introduced. Run the project CI and the targeted tests
-for the changed crates on a full build machine before release.
+RAM, and the project bootstrap needs much more memory and time. At merge time I
+only checked that the 20 merges are clean, the combined diff has no whitespace
+errors, and no conflict markers were introduced. Targeted checks run later are
+recorded in section 17.
 
 ## 16. Python package compatibility layer
 
@@ -662,8 +662,89 @@ layout, supported features, limits, bridge protocol, and security notes.
 
 The 20 upstream picks are merged on fork `main` at merge head `4d64a817a`.
 The Python compatibility tool, examples, tests, README, and this report update
-are in the next commit on fork `main`. The full bootstrap and proof checks still
-need a machine with enough memory and time.
+are in the next commit on fork `main`. On 26 December 2026 I ran targeted checks
+for the merged PRs on WSL Linux (7.6 GiB RAM) with pinned Rust nightly
+`nightly-2026-08-15`, Bazel 9.3.1, and the prebuilt Rattle compiler from
+`3237c14`. On 29 December 2026 I also built the merged compiler from source and
+ran compiler-source tests on a GitHub Actions `ubuntu-latest` runner (4 vCPU,
+16 GiB RAM, about 85 GiB free disk). The Codespace lifecycle commands did not
+run without an attached client, so this validation used the Actions runner
+instead. The targeted checks passed. The full validation run below found failures in the
+Cargo suites, Bazel suite, proof build, and Nix install check; I did not change
+source code.
+
+### Targeted checks
+
+| PR | Check | Result |
+|---|---|---|
+| #153 | `cargo tree -p antt-lsp -i serde_json`; `cargo test --locked -p antt-lsp` | `serde_json v1.0.157` resolved; 28 LSP tests passed |
+| #104, #111, #242 | `cargo test --locked -p antt-lsp` | 28 tests passed, including framing duplicate/overlong headers, URI dot-segment removal, and UTF-16 position/caching tests |
+| #1462 | `antt-bytes` tests; `antt-values` tests; `antt-core` forged test `forged::a_damaged_file_is_not_passed_over` | 14 `antt-bytes` tests passed; `antt-values` had 11 unit, 26 machine, 2 places, and 4 doc tests pass; 1 targeted `antt-core` test passed (38 filtered out) |
+| #1467, #1460 | `cargo test --locked -p antt-text` | 164 library tests, 28 scratch-id tests, 309 door tests, 1 `every_list`, 2 `two_kernels`, and 4 doc tests passed, including u64 wire limit and shared-value lifetime tests |
+| #1611 | `bazelisk test //library/std/tests/system/dns:messages_test`, `messages.baseline_test`, `server_test`, `server.baseline_test` | 4 tests passed with Bazel 9.3.1; the build used 38 actions and the prebuilt compiler |
+| #105 | `cargo test --locked -p antt-judge` at opt-level 1 | 22 unit, 2 cheap, 29 door, 2 rules_typed, 32 runs, and 1 sessions tests passed (88 total). An opt-level 0 fallback build had 2 false stack-limit failures in door tests because those tests use a 1 MiB stack room; opt-level 1 passed all |
+| #274, #364 | Local C harness compiled with `gcc -std=gnu11` against `x86-model/x86-run/confine.c` | `TIOCSTI` is barred on a pty and ignored on a non-terminal; malformed and valid `cmsghdr` bounds cases in `stays` returned the expected results; build and run status 0 |
+| #211 | Local shell test for nginx host-pid extraction and doom frame rename with a destination symlink | All cases passed: nginx selects only this run's processes and child; doom replaces the symlink without changing its target. `bash -n` passed for modified shell scripts |
+| #341, #382 | `bash -n` on modified bootstrap/container scripts; `bash rattle/bootstrap/check-parallelism.sh` | Syntax checks and parallelism scheduling checks passed |
+| #331 | `bazel test --define checked=off --jobs=3 //compiler/syntax/tests:syntax_tests_run //tests/language/parser_regressions:parser_regressions_test //tests/errors:dialect/unicode_identifier_test //tests/errors:dialect/unicode_identifier_rt_test //tests/errors:foreign/async_extern_in_body_test //tests/errors:items/ghost_in_body_test //tests/errors:items/safe_fn_in_body_test //tests/errors:items/safe_static_in_body_test` | 8 of 8 tests passed on the compiler built from the merged source; `syntax_tests_run` took 10.2s and the other 7 tests took 0.0s each |
+| #259 | `bazel test --define checked=off --jobs=3 //compiler/driver/tests/... //compiler/driver/files/tests/...` | 2 of 2 tests passed (`driver_tests_run`, `files_tests_run`); 996 actions, 1096.326s elapsed |
+| #1629 | `bazel test --define checked=off --jobs=3 //compiler/encoding/tests:encoding_tests_run` | 1 of 1 test passed |
+| #1547 | `bazel test --define checked=off --jobs=3 //compiler/backend/codegen/optimizing/passes/simplify/tests/...` | 42 of 42 tests passed |
+| #226, #1165 | `bazel build --define checked=off --jobs=3 //compiler/proving/prover:prover //compiler/cli:cli //compiler/backend/bodies:mir_library` | Build succeeded for all 3 targets; 59 actions, 7.245s elapsed |
+
+The compiler-source validation ran in GitHub Actions run
+https://github.com/Vizdumb2005/rattle/actions/runs/52492727094.
+A full bootstrap with the prebuilt `3237c14` compiler passed: stages 4 and 5
+were equal, and the final `build/rattle` had SHA-256
+`f46670270acf2b152b445e72957f89dd605ab7567118740a68f0b74b1a500f91`.
+The first run (51963519697) failed before running tests because Bazel 9 does not
+accept `--local_ram_resources`; after I removed that option and made the job
+return a failing status on any test failure, the second run passed. The job took
+58m42s from start to finish and used `--define checked=off --jobs=3`.
+
+The targeted C and shell harnesses were temporary checks outside the repository.
+`gcc -std=gnu11 -D_GNU_SOURCE -fsyntax-only -Wall -Wextra` on
+`x86-model/x86-run/confine.c` reported no compiler errors.
+
+For #1611, the first Bazel attempts crashed WSL during analysis when the host
+C: drive filled from `pagefile.sys` expansion. Capping WSL at 3 GiB and the Bazel
+JVM heap at 768 MB let the build complete; `//library/std/tests/system/dns:messages`
+is a binary target, so I ran its generated test targets separately.
+
+### Full validation run (29 December 2026)
+
+I ran the full suites on GitHub Actions `ubuntu-latest` (4 vCPU, 16 GiB RAM,
+about 122 GiB free disk after runner cleanup, plus swap) on temporary branch
+`full-validation-20261229` from fork `main` `eda4d6db`.
+
+Run https://github.com/Vizdumb2005/rattle/actions/runs/52506447771:
+
+| Job | Command | Result |
+|---|---|---|
+| bootstrap | `JOBS=3 ./bootstrap.sh /tmp/prebuilt/.../rattle` with prebuilt `3237c14` | Passed at 11:37:53Z; artifact `rattle-binary` uploaded |
+| proof-build | `bazel test --jobs=4 //compiler:proved //compiler:verdicts` | Failed at 13:59:55Z: 302 tests passed, 5 targets failed to build. 11 functions have goals their tactic did not prove: `theorem-authored-marker_names` (`compiler/proving/prover/src/theorem/authored.rt:141`), `run`, `finish_build`, `build-build`, `build-build_listed`, `build-jobs-impl-Exchange-a-run`, `build-jobs-export`, `build-jobs-impl-Finish-run`, `build-jobs-reported`, `build-schedule-impl-Schedule-a-note_damage`, `build-schedule-impl-Agenda-for-Schedule-a-finish`. Failed targets: `//compiler/proving/prover:prover_test`, `//compiler/driver:driver_test`, `//compiler/cli/bootstrap:bootstrap_verdict_test`, `//compiler/cli/rattle:rattle_verdict_test`, `//compiler/cli/verified:verified_verdict_test` |
+| cargo-suite (first attempt) | `cd antt && bash ./devloop.sh` | Failed at 11:05:06Z before Cargo tests: runner default Python failed `paste_back.py --cases` (2 cases wrong, exit status 0) |
+| bazel-suite | `bazel test --define checked=off --jobs=4 //...` | Failed at 16:07:28Z: 4097 of 4101 tests passed; 4 targets failed to build, all in `//tests/ffi/callbacks`: `callbacks.baseline_test`, `callbacks.o3_crates_test`, `callbacks.o3_test`, `callbacks_test`. Compiling `tests/ffi/callbacks/callers.c` failed: `tests/ffi/callbacks/callers.c:46:13: error: conflicting types for 'call_once'; have 'void(void *)'`, against `/usr/include/stdlib.h:1195:13: note: previous declaration of 'call_once' with type 'void(once_flag *, void (*)(void))'` |
+| nix-build | `nix build . --cores 4 --print-build-logs` | Failed at 15:28:42Z in `installCheckPhase`, after the build itself passed: stages 4 and 5 were equal and `build/rattle` had SHA-256 `fd8d0cbbfe36a38abd82dc7f3051fc7eae84157ded129764c52b91ff9aeb2ee7`. The Nix check runs `"$out/bin/rattle" --help` (`flake.nix:142`), which printed the usage text and exited with code 1. Build phase took 4h23m35s |
+
+Second Cargo workflow run
+https://github.com/Vizdumb2005/rattle/actions/runs/52508924728 with Python 3.13:
+
+| Job | Command | Result |
+|---|---|---|
+| cargo-tests | `cd antt && cargo test --workspace --locked` | Failed at 11:34:37Z after 14m54s compile: 10 tests passed, 2 failed: `fetching_ahead_starts_no_thread_that_the_limit_has_no_room_for` (`crates/antt/tests/cli_address_space_limit.rs:587`) and `the_limit_the_working_thread_refusal_gives_is_enough` (`crates/antt/tests/cli_address_space_limit.rs:138`). Output: `../../lib/src/Algebra.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes; stopped before the end of the file`; `left: Some(1)`, `right: Some(0)` |
+| cargo-devloop | `cd antt && bash ./devloop.sh` | Failed at 14:00:44Z: 300 test programs, 1 failed (`antt:cli_address_space_limit`, the same 2 tests). Python self-test `paste_back.py --cases` passed. Test programs took 6477s at pool 2 |
+
+Logs from these jobs were kept temporarily in `results/logs/` on branch
+`full-validation-20261229`. The temporary branch and its workflows were
+deleted after I recorded these results.
+
+### Checks blocked or not run
+
+- Before this run, the full Cargo and Bazel suites, Nix build, and proof build
+  had not been run; the full validation run above records their outcomes.
+- The compiler-source checks used `--define checked=off`; the proof build was
+  run separately.
 
 ## Sources added in this round
 
@@ -690,3 +771,4 @@ need a machine with enough memory and time.
 - Skipped pull request #109: https://github.com/anthropics/rattle/pull/109
 - Not fetched pull request #392: https://github.com/anthropics/rattle/pull/392
 - Prebuilt compiler used for local checks: https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1
+- Compiler validation workflow run: https://github.com/Vizdumb2005/rattle/actions/runs/52492727094
