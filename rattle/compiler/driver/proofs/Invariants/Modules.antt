@@ -79,6 +79,8 @@ modules-impl-Session-set_modules = record {
   loop-module = λ now.
       loops.Counted now.module-iterator-initial now.module-iterator
         λ module-index. Unit × session-Session-invariant-as-written now.self.old;
+  loop-module-else-len-le4 = λ now.
+      Unit × session-Session-invariant-as-written now.self.old;
 }
 
 abbrev pub modules-impl-Session-set_source : goal.modules-impl-Session-set_source-given {0}
